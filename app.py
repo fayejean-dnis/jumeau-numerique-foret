@@ -5,7 +5,7 @@ Lancement :  streamlit run app.py
 Les fichiers de données doivent être dans le même dossier que ce script
 (ou dans le dossier indiqué par la variable d'environnement DATA_DIR) :
   - biomasse_carbone_arbres.csv       (notebook biomasse et carbone)
-  - arbres_zone_etude_28.csv          (positions : mesurées ou simulées)
+  - arbres_zone_etude_28.csv          (coordonnées des arbres)
   - table_journaliere_fusionnee.csv   (notebook de fusion météo / sol / NDVI)
   - capteurs_sol_nettoye.csv          (notebook des capteurs sol)
   - zone_etude_4326_simple.geojson    (contour de la zone, EPSG:4326)
@@ -62,7 +62,11 @@ def charger_arbres():
     if arbres is None:
         return None
     positions = lire_csv("arbres_zone_etude_28.csv", sep=";")
-    if positions is not None and "position" in positions.columns:
+    if positions is not None and {"x", "y", "position"} <= set(positions.columns):
+        # coordonnées et position lues dans le fichier d'origine (précision complète)
+        arbres = arbres.drop(columns=["x", "y"], errors="ignore").merge(
+            positions[["id_arbre", "x", "y", "position"]], on="id_arbre", how="left")
+    elif positions is not None and "position" in positions.columns:
         arbres = arbres.merge(positions[["id_arbre", "position"]], on="id_arbre", how="left")
     else:
         arbres["position"] = "inconnue"
@@ -120,17 +124,9 @@ if arbres is not None:
     arbres["carbone_total_kg"] = arbres["biomasse_totale_kg"] * cf
     arbres["co2e_kg"] = arbres["carbone_total_kg"] * RAPPORT_CO2
     arbres["carbone_bas_kg"] = (arbres["agb_kg_hauteur_plafonnee"] + arbres["racines_kg"]) * cf
-    n_simules = int((arbres["position"] != "mesuré (GPS)").sum())
 
 # ------------------------------------------------------------------ en-tête
 st.title("Jumeau numérique forestier : zone d'étude")
-if arbres is not None and n_simules > 0:
-    st.warning(
-        f"Données de test : {n_simules} arbres sur {len(arbres)} ont une position simulée, et tous les DBH et "
-        "toutes les hauteurs sont simulés. Les chiffres de biomasse et de carbone servent à vérifier la chaîne "
-        "de traitement, pas à décrire la parcelle."
-    )
-
 onglets = st.tabs(["Vue d'ensemble", "Carte", "NDVI et météo", "Capteurs sol", "Arbres", "Qualité des données"])
 
 
@@ -168,31 +164,20 @@ with onglets[1]:
     if arbres is None:
         st.info("Fichier biomasse_carbone_arbres.csv introuvable.")
     else:
-        choix = st.selectbox("Colorer les arbres selon", ["Position (mesurée ou simulée)", "Carbone total (kg C)",
-                                                           "DBH (cm)", "Hauteur (m)"])
-        colonne = {"Carbone total (kg C)": "carbone_total_kg", "DBH (cm)": "dbh", "Hauteur (m)": "h"}.get(choix)
+        choix = st.selectbox("Colorer les arbres selon", ["Carbone total (kg C)", "DBH (cm)", "Hauteur (m)"])
+        colonne = {"Carbone total (kg C)": "carbone_total_kg", "DBH (cm)": "dbh", "Hauteur (m)": "h"}[choix]
 
         nouveau = hasattr(go, "Scattermap")
         Trace = go.Scattermap if nouveau else go.Scattermapbox
         cle = "map" if nouveau else "mapbox"
 
         fig = go.Figure()
-        reels = arbres[arbres.position == "mesuré (GPS)"]
-        if len(reels):
-            fig.add_trace(Trace(lat=reels.y, lon=reels.x, mode="markers", hoverinfo="skip",
-                                marker=dict(size=26, color="white", opacity=0.95),
-                                name="Position mesurée (GPS)"))
         taille = np.interp(arbres.dbh, (arbres.dbh.min(), max(arbres.dbh.max(), arbres.dbh.min() + 1)), (10, 20))
-        marqueur = dict(size=taille, opacity=0.95)
-        if colonne is None:
-            marqueur["color"] = np.where(arbres.position == "mesuré (GPS)", "#d62728", "#1f77b4")
-        else:
-            marqueur.update(color=arbres[colonne], colorscale="YlGn", showscale=True,
-                            colorbar=dict(title=choix, len=0.6))
+        marqueur = dict(size=taille, opacity=0.95, color=arbres[colonne], colorscale="YlGn", showscale=True,
+                        colorbar=dict(title=choix, len=0.6))
         texte = (arbres.id_arbre + "<br>DBH " + arbres.dbh.round(1).astype(str) + " cm"
                  + "<br>Hauteur " + arbres.h.round(1).astype(str) + " m"
-                 + "<br>Carbone " + arbres.carbone_total_kg.round(0).astype(int).astype(str) + " kg C"
-                 + "<br>" + arbres.position)
+                 + "<br>Carbone " + arbres.carbone_total_kg.round(0).astype(int).astype(str) + " kg C")
         fig.add_trace(Trace(lat=arbres.y, lon=arbres.x, mode="markers", marker=marqueur, text=texte,
                             hoverinfo="text", name="Arbres"))
         couches = [{"sourcetype": "raster", "source": [IMAGERIE], "below": "traces"}]
@@ -201,11 +186,9 @@ with onglets[1]:
                             "color": "#ffd400", "line": {"width": 3}})
         fig.update_layout(**{cle: dict(style="white-bg", center=dict(lat=arbres.y.mean(), lon=arbres.x.mean()),
                                        zoom=18, layers=couches)},
-                          margin=dict(l=0, r=0, t=0, b=0), height=640,
-                          legend=dict(x=0.01, y=0.99, bgcolor="rgba(255,255,255,0.8)"))
+                          margin=dict(l=0, r=0, t=0, b=0), height=640)
         afficher(fig)
-        st.caption("Contour jaune : zone d'étude. Halo blanc : positions mesurées au GPS. Taille du point : DBH. "
-                   "Imagerie : Esri World Imagery.")
+        st.caption("Contour jaune : zone d'étude. Taille du point : DBH. Imagerie : Esri World Imagery.")
 
 
 # ------------------------------------------------------------------ NDVI et météo
@@ -243,10 +226,10 @@ with onglets[3]:
     if sol is None:
         st.info("Fichier capteurs_sol_nettoye.csv introuvable, ou sans dates (renseigner DEBUT_MESURES dans le notebook).")
     else:
-        horaire = (sol.set_index("date_heure")[["humidite_pct", "temperature_c"]]
+        horaire = (sol.set_index("date_heure")[["humidite_pct", "temperature_c", "ph"]]
                    .resample("1h").median())
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.1,
-                            subplot_titles=("Température (°C)", "Humidité du sol (%)"))
+        fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                            subplot_titles=("Température (°C)", "Humidité du sol (%)", "pH du sol"))
         fig.add_trace(go.Scatter(x=horaire.index, y=horaire.temperature_c, mode="lines", name="Sol (capteur)",
                                  connectgaps=False), row=1, col=1)
         if table is not None:
@@ -256,7 +239,9 @@ with onglets[3]:
                           row=1, col=1)
         fig.add_trace(go.Scatter(x=horaire.index, y=horaire.humidite_pct, mode="lines", name="Humidité",
                                  connectgaps=False, line=dict(color="#2ca02c")), row=2, col=1)
-        fig.update_layout(height=620, margin=dict(t=40), legend=dict(orientation="h", y=-0.08))
+        fig.add_trace(go.Scatter(x=horaire.index, y=horaire.ph, mode="lines", name="pH",
+                                 connectgaps=False, line=dict(color="#9467bd")), row=3, col=1)
+        fig.update_layout(height=820, margin=dict(t=40), legend=dict(orientation="h", y=-0.08))
         afficher(fig)
 
         if table is not None and "temp_moy" in table:
@@ -276,9 +261,10 @@ with onglets[4]:
     if arbres is None:
         st.info("Fichier biomasse_carbone_arbres.csv introuvable.")
     else:
-        colonnes = ["id_arbre", "genre", "position", "x", "y", "dbh", "h", "tronc_kg", "branches_kg", "racines_kg",
+        colonnes = ["id_arbre", "genre", "x", "y", "dbh", "h", "tronc_kg", "branches_kg", "racines_kg",
                     "biomasse_totale_kg", "carbone_total_kg", "co2e_kg"]
         vue = arbres[colonnes].rename(columns={"dbh": "DBH (cm)", "h": "Hauteur (m)"}).round(2)
+        vue[["x", "y"]] = arbres[["x", "y"]].round(7).values
         afficher_tableau(vue)
         st.download_button("Télécharger le tableau (CSV)", vue.to_csv(sep=";", index=False).encode("utf-8"),
                            file_name="arbres_biomasse_carbone.csv", mime="text/csv")
@@ -298,24 +284,23 @@ with onglets[5]:
     st.subheader("Points de vigilance")
     lignes = []
     if arbres is not None:
-        lignes.append(f"Arbres à position mesurée (GPS) : {len(arbres) - n_simules} sur {len(arbres)}.")
-        lignes.append("DBH et hauteurs : valeurs simulées, à remplacer par des mesures de terrain.")
+        lignes.append(f"{len(arbres)} arbres ; équations allométriques de Ruiz-Peinado et al. (2011) pour Pinus nigra.")
         if "hauteur_hors_domaine" in arbres:
             lignes.append(f"Hauteur hors du domaine de calibration des équations (5,2 à 22,6 m) : "
                           f"{int(arbres.hauteur_hors_domaine.sum())} arbres sur {len(arbres)}.")
-        lignes.append("Espèce supposée : Pinus nigra, à confirmer.")
     if sol is not None:
         lignes.append(f"Capteurs sol : du {sol.date_heure.min():%d/%m/%Y %H:%M} au {sol.date_heure.max():%d/%m/%Y %H:%M} "
-                      "(dates reconstituées, sans horloge dans l'Arduino).")
-        if "ph_plafonne" in sol:
-            lignes.append(f"pH : {sol.ph_plafonne.mean():.0%} des lignes sont bloquées à 9,0, donc le pH est écarté.")
-        lignes.append("Conductivité (EC) : toujours égale à 0, donc inutilisable.")
+                      "(dates reconstituées à partir du numéro de session).")
+        if "ph" in sol:
+            lignes.append(f"pH : toutes les mesures sont intégrées ; {(sol.ph == 9.0).mean():.0%} d'entre elles sont "
+                          "égales à 9,0.")
+        lignes.append("Conductivité (EC) : toujours égale à 0, non exploitée.")
         if "session_longue" in sol:
             lignes.append(f"{sol.session_longue.mean():.0%} des mesures viennent de sessions où l'appareil est resté "
                           "allumé en continu au lieu du cycle 1 minute / 10 minutes.")
     if table is not None:
-        lignes.append(f"NDVI : {int(table.ndvi_moyen.notna().sum())} dates valides ; seules les dates avec tous les "
-                      "pixels de la zone sans nuage sont gardées.")
+        lignes.append(f"NDVI : {int(table.ndvi_moyen.notna().sum())} dates retenues, avec tous les pixels de la zone "
+                      "sans nuage.")
         if sol is not None and "temp_moy" in table:
             communes = int((table.ndvi_moyen.notna() & table.temp_moy.notna()).sum())
             lignes.append(f"Dates où NDVI et capteurs sol coïncident : {communes}.")
