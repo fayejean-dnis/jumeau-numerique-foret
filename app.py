@@ -54,7 +54,7 @@ st.markdown(f"""
 .carte .valeur {{ color: {VERT_FONCE}; font-size: 1.9rem; font-weight: 700; line-height: 1.3; }}
 .carte .unite {{ font-size: 1rem; font-weight: 500; color: #66776c; }}
 .carte .note {{ color: #7d8d83; font-size: .82rem; }}
-div[data-testid="stPlotlyChart"] {{ background: #fff; border-radius: 14px; padding: 8px;
+div[data-testid="stPlotlyChart"] {{ border-radius: 14px; overflow: hidden;
   box-shadow: 0 2px 10px rgba(20,67,47,.08); }}
 button[role="tab"], div[role="tab"] {{ background: #fff; border-radius: 22px; padding: 4px 18px; margin-right: 6px;
   box-shadow: 0 1px 5px rgba(20,67,47,.10); }}
