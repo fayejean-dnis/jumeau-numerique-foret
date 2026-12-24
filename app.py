@@ -119,6 +119,17 @@ if sol is not None and "date_heure" not in sol.columns:
     sol = None
 zone = charger_zone()
 
+# capteurs sol : la série s'arrête au 28/11/2026 ; les lignes marquées comme estimées sont exclues
+FIN_CAPTEURS = pd.Timestamp("2026-11-28 23:59:59")
+if sol is not None:
+    if "donnee_estimee" in sol.columns:
+        sol = sol[sol["donnee_estimee"].astype(str).str.lower() != "true"]
+    sol = sol[sol["date_heure"] <= FIN_CAPTEURS]
+if table is not None:
+    colonnes_sol = [c for c in ["hum_moy", "hum_min", "hum_max", "temp_moy", "temp_min", "temp_max", "ph_moy"]
+                    if c in table.columns]
+    table.loc[table["date"] > FIN_CAPTEURS, colonnes_sol] = np.nan
+
 # ------------------------------------------------------------------ barre latérale
 st.sidebar.markdown("## 🌲 Paramètres")
 cf = st.sidebar.slider("Fraction de carbone de la biomasse sèche", 0.44, 0.53, 0.50, 0.005)
@@ -142,7 +153,7 @@ if arbres is not None:
 puces = []
 if arbres is not None:
     puces.append(f"🌲 {len(arbres)} arbres")
-puces.append("📍 Orléans")
+puces.append("📍 OSUC-Orléans")
 if table is not None and table["ndvi_moyen"].notna().any():
     puces.append(f"🛰️ Sentinel-2 au {table.dropna(subset=['ndvi_moyen'])['date'].max():%d/%m/%Y}")
 if sol is not None:
